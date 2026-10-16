@@ -57,6 +57,12 @@
         <button class="nav-item active" data-section="negocios">
           <span class="nav-icon">🚀</span><span>Negócios</span>
         </button>
+        <button class="nav-item" data-section="canais">
+          <span class="nav-icon">🎬</span><span>Canais Dark</span>
+        </button>
+        <button class="nav-item" data-section="rendas">
+          <span class="nav-icon">💵</span><span>Rendas</span>
+        </button>
         <button class="nav-item" data-section="metas">
           <span class="nav-icon">🎯</span><span>Metas</span>
         </button>
@@ -88,9 +94,42 @@
             <h2>🚀 Área de Negócios</h2>
             <p class="section-sub">Projetos, metas e estratégias — o núcleo de tudo.</p>
           </div>
-          <button class="btn-primary" id="btn-add-projeto">+ Novo Projeto</button>
+          <div class="header-actions">
+            <button class="btn-secondary" id="btn-notepad">📝 Bloco de notas</button>
+            <button class="btn-primary" id="btn-add-projeto">+ Novo Projeto</button>
+          </div>
         </div>
+        <div class="update-bar" id="update-bar"></div>
         <div class="projects-grid" id="projects-grid"></div>
+      </section>
+
+      <!-- CANAIS DARK -->
+      <section class="section" id="section-canais">
+        <div class="section-header">
+          <div>
+            <h2>🎬 Canais Dark</h2>
+            <p class="section-sub">Um vídeo editado, postado em todas as plataformas.</p>
+          </div>
+          <button class="btn-primary" id="btn-add-canal">+ Novo Canal</button>
+        </div>
+        <div class="canais-resumo" id="canais-resumo"></div>
+        <div class="canais-grid" id="canais-grid"></div>
+      </section>
+
+      <!-- RENDAS -->
+      <section class="section" id="section-rendas">
+        <div class="section-header">
+          <div>
+            <h2>💵 Rendas</h2>
+            <p class="section-sub">Declara o bruto, vincula ao projeto e o Zenith divide.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn-secondary" id="btn-config-renda">⚙️ Divisão</button>
+            <button class="btn-primary" id="btn-add-renda">+ Declarar renda</button>
+          </div>
+        </div>
+        <div id="renda-periodo"></div>
+        <div id="renda-dash"></div>
       </section>
 
       <!-- METAS -->
@@ -197,6 +236,28 @@
     </div>
   </div>
 
+  <!-- BLOCO DE NOTAS (tela cheia) -->
+  <div id="notepad-overlay" class="notepad-overlay hidden">
+    <div class="notepad">
+      <aside class="notepad-side">
+        <div class="notepad-side-head">📝 Bloco de notas</div>
+        <div class="notepad-list" id="notepad-list"></div>
+      </aside>
+      <div class="notepad-main">
+        <div class="notepad-top">
+          <div class="notepad-title" id="notepad-title">—</div>
+          <div class="notepad-tabs">
+            <button class="np-tab active" data-field="proxDia">📌 Próximo dia</button>
+            <button class="np-tab" data-field="notas">🗒️ Notas</button>
+          </div>
+          <span class="notepad-status" id="notepad-status"></span>
+          <button class="btn-secondary" id="notepad-close">✕ Fechar</button>
+        </div>
+        <textarea id="notepad-text" class="notepad-text" spellcheck="false"></textarea>
+      </div>
+    </div>
+  </div>
+
   <!-- Firebase SDKs -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
@@ -226,6 +287,13 @@
     let currentMetaTipo = 'diaria';
     let currentSaudeTipo = 'treino';
     let unsubscribers = [];
+    let projetosCache = [];
+
+    // helpers
+    const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const localDate = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const fmtBRL = v => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    const fmtData = s => s ? s.split('-').reverse().join('/') : '';
 
     // ─── STARS CANVAS ───────────────────────────────────
     const canvas = document.getElementById('stars-canvas');
@@ -303,6 +371,8 @@
     function loadSection(s) {
       if (!currentUser) return;
       if (s === 'negocios') loadNegocios();
+      if (s === 'canais') loadCanais();
+      if (s === 'rendas') loadRendas();
       if (s === 'metas') loadMetas(currentMetaTipo);
       if (s === 'financas') loadFinancas();
       if (s === 'saude') loadSaude(currentSaudeTipo);
@@ -320,6 +390,7 @@
     }
     function closeModal() {
       document.getElementById('modal-overlay').classList.add('hidden');
+      document.getElementById('modal-box').classList.remove('modal-wide');
       modalSaveCallback = null;
     }
     document.getElementById('modal-close').addEventListener('click', closeModal);
@@ -341,6 +412,8 @@
       document.getElementById('project-modal-overlay').classList.add('hidden');
     }
     document.getElementById('project-modal-close').addEventListener('click', closeProjectModal);
+    window.closeProjectModal = closeProjectModal;
+    window.closeModal = closeModal;
     document.getElementById('project-modal-overlay').addEventListener('click', e => {
       if (e.target === document.getElementById('project-modal-overlay')) closeProjectModal();
     });
@@ -359,32 +432,59 @@
       grid.innerHTML = '<p class="loading-text">Carregando projetos...</p>';
       const q = query(collection(db, `users/${currentUser.uid}/projetos`), orderBy('criadoEm', 'desc'));
       const snap = await getDocs(q);
-      renderProjetos(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      projetosCache = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      renderProjetos(projetosCache);
     }
 
     function renderProjetos(projetos) {
       const grid = document.getElementById('projects-grid');
+      const bar = document.getElementById('update-bar');
+      const pend = projetos.filter(p => p.status === 'ok' && p.atualizar);
+      bar.innerHTML = pend.length ? `
+        <div class="update-bar-inner">
+          <span class="update-bar-title">🔄 Pra atualizar (${pend.length})</span>
+          ${pend.map(p => {
+            const n = p.atualizarNota || '';
+            return `<button class="update-chip" onclick="window._openProject('${p.id}')">${esc(p.nome)}${n ? ' — ' + esc(n.length > 40 ? n.slice(0, 40) + '…' : n) : ''}</button>`;
+          }).join('')}
+        </div>` : '';
+
       if (projetos.length === 0) {
         grid.innerHTML = '<p class="empty-text">Nenhum projeto ainda. Bora criar o primeiro! 🚀</p>';
         return;
       }
       grid.innerHTML = projetos.map(p => {
         const st = STATUS_CONFIG[p.status] || STATUS_CONFIG['plano'];
+        const isOk = p.status === 'ok';
         return `
         <div class="project-card" onclick="window._openProject('${p.id}')">
           <div class="project-card-header">
-            <span class="project-status-badge" style="background:${st.color}22;color:${st.color};border:1px solid ${st.color}44">${st.label}</span>
+            <div class="project-badges">
+              <span class="project-status-badge" style="background:${st.color}22;color:${st.color};border:1px solid ${st.color}44">${st.label}</span>
+              ${isOk && p.atualizar ? '<span class="project-status-badge" style="background:#f59e0b22;color:#f59e0b;border:1px solid #f59e0b44">🔄 Atualizar</span>' : ''}
+            </div>
             <div class="project-card-actions" onclick="event.stopPropagation()">
               <button class="icon-btn" onclick="window._editProject('${p.id}')">✏️</button>
               <button class="icon-btn" onclick="window._deleteProject('${p.id}')">🗑️</button>
             </div>
           </div>
-          <h3 class="project-name">${p.nome}</h3>
-          <p class="project-desc">${p.descricao || ''}</p>
-          ${p.proxDia ? `<div class="project-amanha"><span>📌 Próximo passo:</span> ${p.proxDia}</div>` : ''}
+          <h3 class="project-name">${esc(p.nome)}</h3>
+          <p class="project-desc">${esc(p.descricao)}</p>
+          ${isOk ? `
+          <div class="project-update ${p.atualizar ? 'pendente' : ''}" onclick="event.stopPropagation()">
+            ${p.atualizar
+              ? `<div class="project-update-text"><span>🔄 Atualizar:</span>${esc(p.atualizarNota || 'sem detalhes')}</div>
+                 <button class="btn-mini ok" onclick="window._concluirAtualizacao('${p.id}')">✔ Atualizado</button>`
+              : `<button class="btn-mini" onclick="window._marcarAtualizar('${p.id}')">🔄 Marcar pra atualizar</button>
+                 ${p.ultimaAtualizacao ? `<span class="project-update-last">última: ${fmtData(p.ultimaAtualizacao)}</span>` : ''}`}
+          </div>` : ''}
+          <div class="project-amanha ${p.proxDia ? '' : 'vazio'}" onclick="event.stopPropagation();window._openNotepad('${p.id}','proxDia')">
+            <div class="project-amanha-head"><span>📌 Próximo passo</span><span class="np-expand" title="Abrir em tela cheia">⛶</span></div>
+            <div class="project-amanha-text">${p.proxDia ? esc(p.proxDia) : 'Clica pra escrever…'}</div>
+          </div>
           <div class="project-footer">
-            <span class="project-type">${p.tipo || 'Projeto'}</span>
-            <span class="project-link">${p.link ? `<a href="${p.link}" target="_blank">🔗 Ver site</a>` : ''}</span>
+            <span class="project-type">${esc(p.tipo || 'Projeto')}</span>
+            <span class="project-link">${p.link ? `<a href="${esc(p.link)}" target="_blank" onclick="event.stopPropagation()">🔗 Ver site</a>` : ''}</span>
           </div>
         </div>`;
       }).join('');
@@ -395,17 +495,32 @@
       if (!docSnap.exists()) return;
       const p = { id: docSnap.id, ...docSnap.data() };
       const st = STATUS_CONFIG[p.status] || STATUS_CONFIG['plano'];
+      const isOk = p.status === 'ok';
       openProjectModal(p.nome, `
         <div class="project-detail">
           <div class="detail-row">
             <span class="detail-label">Status</span>
             <span class="project-status-badge" style="background:${st.color}22;color:${st.color};border:1px solid ${st.color}44">${st.label}</span>
+            ${isOk && p.atualizar ? '<span class="project-status-badge" style="background:#f59e0b22;color:#f59e0b;border:1px solid #f59e0b44">🔄 Atualizar</span>' : ''}
           </div>
-          ${p.tipo ? `<div class="detail-row"><span class="detail-label">Tipo</span><span>${p.tipo}</span></div>` : ''}
-          ${p.link ? `<div class="detail-row"><span class="detail-label">Link</span><a href="${p.link}" target="_blank" style="color:#7DF9FF">${p.link}</a></div>` : ''}
-          ${p.descricao ? `<div class="detail-section"><span class="detail-label">Descrição / Estratégia</span><p>${p.descricao}</p></div>` : ''}
-          ${p.proxDia ? `<div class="detail-section highlight-box"><span class="detail-label">📌 O que fazer no próximo dia</span><p>${p.proxDia}</p></div>` : ''}
-          ${p.notas ? `<div class="detail-section"><span class="detail-label">Notas</span><p>${p.notas}</p></div>` : ''}
+          ${p.tipo ? `<div class="detail-row"><span class="detail-label">Tipo</span><span>${esc(p.tipo)}</span></div>` : ''}
+          ${p.link ? `<div class="detail-row"><span class="detail-label">Link</span><a href="${esc(p.link)}" target="_blank" style="color:#7DF9FF">${esc(p.link)}</a></div>` : ''}
+          ${p.descricao ? `<div class="detail-section"><span class="detail-label">Descrição / Estratégia</span><p style="white-space:pre-wrap">${esc(p.descricao)}</p></div>` : ''}
+          ${isOk ? `
+          <div class="detail-section highlight-box ${p.atualizar ? 'warn-box' : ''}">
+            <span class="detail-label">🔄 Atualização</span>
+            ${p.atualizar
+              ? `<p style="white-space:pre-wrap">${esc(p.atualizarNota || 'Marcado pra atualizar.')}</p>
+                 <div style="margin-top:10px"><button class="btn-mini ok" onclick="window._concluirAtualizacao('${id}');closeProjectModal()">✔ Atualizado</button></div>`
+              : `<p style="color:var(--text2)!important;font-weight:400">Nada pendente${p.ultimaAtualizacao ? ' · última atualização ' + fmtData(p.ultimaAtualizacao) : ''}.</p>
+                 <div style="margin-top:10px"><button class="btn-mini" onclick="closeProjectModal();window._marcarAtualizar('${id}')">🔄 Marcar pra atualizar</button></div>`}
+          </div>` : ''}
+          <div class="detail-section highlight-box">
+            <span class="detail-label">📌 O que fazer no próximo dia</span>
+            <p style="white-space:pre-wrap">${p.proxDia ? esc(p.proxDia) : '<span style="color:var(--text3)">Nada anotado ainda.</span>'}</p>
+            <div style="margin-top:10px"><button class="btn-secondary" onclick="closeProjectModal();window._openNotepad('${id}','proxDia')">⛶ Maximizar / editar</button></div>
+          </div>
+          ${p.notas ? `<div class="detail-section"><span class="detail-label">Notas</span><p style="white-space:pre-wrap">${esc(p.notas)}</p></div>` : ''}
           <div class="detail-actions">
             <button class="btn-primary" onclick="window._editProject('${id}');closeProjectModal()">✏️ Editar Projeto</button>
           </div>
@@ -416,56 +531,73 @@
       return `
         <div class="form-group">
           <label>Nome do Projeto *</label>
-          <input id="f-nome" class="form-input" value="${p.nome||''}" placeholder="Ex: Bolão Master" />
+          <input id="f-nome" class="form-input" value="${esc(p.nome)}" placeholder="Ex: Bolão Master" />
         </div>
         <div class="form-group">
           <label>Status</label>
-          <select id="f-status" class="form-select">
+          <select id="f-status" class="form-select" onchange="document.getElementById('ok-extra').style.display = this.value === 'ok' ? 'flex' : 'none'">
             ${Object.entries(STATUS_CONFIG).map(([k,v]) =>
               `<option value="${k}" ${p.status===k?'selected':''}>${v.label}</option>`).join('')}
           </select>
         </div>
+        <div id="ok-extra" class="ok-extra" style="display:${p.status === 'ok' ? 'flex' : 'none'}">
+          <div class="form-group">
+            <label>🔄 Situação do projeto OK</label>
+            <select id="f-atualizar" class="form-select">
+              <option value="false">Estável — nada pendente</option>
+              <option value="true" ${p.atualizar ? 'selected' : ''}>Precisa atualizar</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>O que precisa atualizar?</label>
+            <textarea id="f-atualizar-nota" class="form-textarea" rows="2" placeholder="Ex: corrigir bug do ranking, subir novo banner...">${esc(p.atualizarNota)}</textarea>
+          </div>
+        </div>
         <div class="form-group">
           <label>Tipo</label>
           <select id="f-tipo" class="form-select">
-            <option value="Site" ${p.tipo==='Site'?'selected':''}>Site</option>
-            <option value="App" ${p.tipo==='App'?'selected':''}>App</option>
-            <option value="SaaS" ${p.tipo==='SaaS'?'selected':''}>SaaS</option>
-            <option value="Ideia" ${p.tipo==='Ideia'?'selected':''}>Ideia</option>
-            <option value="Outro" ${p.tipo==='Outro'?'selected':''}>Outro</option>
+            ${['Site','App','SaaS','Ideia','Outro'].map(t => `<option value="${t}" ${p.tipo===t?'selected':''}>${t}</option>`).join('')}
           </select>
         </div>
         <div class="form-group">
           <label>Link do projeto</label>
-          <input id="f-link" class="form-input" value="${p.link||''}" placeholder="https://..." />
+          <input id="f-link" class="form-input" value="${esc(p.link)}" placeholder="https://..." />
         </div>
         <div class="form-group">
           <label>Descrição / Estratégia</label>
-          <textarea id="f-desc" class="form-textarea" rows="3" placeholder="O que é esse projeto, qual a estratégia...">${p.descricao||''}</textarea>
+          <textarea id="f-desc" class="form-textarea" rows="3" placeholder="O que é esse projeto, qual a estratégia...">${esc(p.descricao)}</textarea>
         </div>
         <div class="form-group highlight-input">
           <label>📌 O que fazer no próximo dia?</label>
-          <textarea id="f-prox" class="form-textarea" rows="2" placeholder="Ex: Integrar pagamento no Bolão Master...">${p.proxDia||''}</textarea>
+          <textarea id="f-prox" class="form-textarea" rows="2" placeholder="Ex: Integrar pagamento no Bolão Master...">${esc(p.proxDia)}</textarea>
         </div>
         <div class="form-group">
           <label>Notas extras</label>
-          <textarea id="f-notas" class="form-textarea" rows="2" placeholder="Qualquer coisa relevante...">${p.notas||''}</textarea>
+          <textarea id="f-notas" class="form-textarea" rows="2" placeholder="Qualquer coisa relevante...">${esc(p.notas)}</textarea>
         </div>`;
+    }
+
+    function lerProjetoForm() {
+      const status = document.getElementById('f-status').value;
+      const ok = status === 'ok';
+      return {
+        nome: document.getElementById('f-nome').value.trim(),
+        status,
+        tipo: document.getElementById('f-tipo').value,
+        link: document.getElementById('f-link').value.trim(),
+        descricao: document.getElementById('f-desc').value.trim(),
+        proxDia: document.getElementById('f-prox').value.trim(),
+        notas: document.getElementById('f-notas').value.trim(),
+        atualizar: ok && document.getElementById('f-atualizar').value === 'true',
+        atualizarNota: ok ? document.getElementById('f-atualizar-nota').value.trim() : ''
+      };
     }
 
     document.getElementById('btn-add-projeto').addEventListener('click', () => {
       openModal('Novo Projeto 🚀', projetoFormHTML(), async () => {
-        const nome = document.getElementById('f-nome').value.trim();
-        if (!nome) { alert('Coloca o nome do projeto!'); return; }
-        await addDoc(collection(db, `users/${currentUser.uid}/projetos`), {
-          nome, status: document.getElementById('f-status').value,
-          tipo: document.getElementById('f-tipo').value,
-          link: document.getElementById('f-link').value.trim(),
-          descricao: document.getElementById('f-desc').value.trim(),
-          proxDia: document.getElementById('f-prox').value.trim(),
-          notas: document.getElementById('f-notas').value.trim(),
-          criadoEm: serverTimestamp()
-        });
+        const dados = lerProjetoForm();
+        if (!dados.nome) { alert('Coloca o nome do projeto!'); return; }
+        await addDoc(collection(db, `users/${currentUser.uid}/projetos`), { ...dados, criadoEm: serverTimestamp() });
         closeModal(); loadNegocios();
       });
     });
@@ -475,19 +607,122 @@
       if (!docSnap.exists()) return;
       const p = { id: docSnap.id, ...docSnap.data() };
       openModal('Editar Projeto ✏️', projetoFormHTML(p), async () => {
-        const nome = document.getElementById('f-nome').value.trim();
-        if (!nome) { alert('Nome obrigatório!'); return; }
+        const dados = lerProjetoForm();
+        if (!dados.nome) { alert('Nome obrigatório!'); return; }
+        await updateDoc(doc(db, `users/${currentUser.uid}/projetos`, id), dados);
+        closeModal(); loadNegocios();
+      });
+    };
+
+    // 🔄 Atualizar (sub-opção do OK)
+    window._marcarAtualizar = (id) => {
+      openModal('Marcar pra atualizar 🔄', `
+        <div class="form-group highlight-input">
+          <label>O que precisa atualizar?</label>
+          <textarea id="f-atualizar-nota" class="form-textarea" rows="4" placeholder="Ex: corrigir bug do ranking, subir novo banner..."></textarea>
+        </div>`, async () => {
         await updateDoc(doc(db, `users/${currentUser.uid}/projetos`, id), {
-          nome, status: document.getElementById('f-status').value,
-          tipo: document.getElementById('f-tipo').value,
-          link: document.getElementById('f-link').value.trim(),
-          descricao: document.getElementById('f-desc').value.trim(),
-          proxDia: document.getElementById('f-prox').value.trim(),
-          notas: document.getElementById('f-notas').value.trim(),
+          atualizar: true,
+          atualizarNota: document.getElementById('f-atualizar-nota').value.trim()
         });
         closeModal(); loadNegocios();
       });
     };
+
+    window._concluirAtualizacao = async (id) => {
+      await updateDoc(doc(db, `users/${currentUser.uid}/projetos`, id), {
+        atualizar: false, atualizarNota: '', ultimaAtualizacao: localDate()
+      });
+      loadNegocios();
+    };
+
+    // ─── BLOCO DE NOTAS (tela cheia) ─────────────────────
+    let npProjetos = [], npAtual = null, npCampo = 'proxDia', npTimer = null, npDirty = false;
+    const npTexto = () => document.getElementById('notepad-text');
+    const npStatus = t => { document.getElementById('notepad-status').textContent = t; };
+
+    async function npSalvar() {
+      clearTimeout(npTimer);
+      if (!npDirty || !npAtual) return;
+      const id = npAtual, campo = npCampo, valor = npTexto().value;
+      const p = npProjetos.find(x => x.id === id);
+      if (p) p[campo] = valor;
+      npDirty = false;
+      npStatus('Salvando…');
+      try {
+        await updateDoc(doc(db, `users/${currentUser.uid}/projetos`, id), { [campo]: valor });
+        npStatus('Salvo ✓');
+        renderNpLista();
+      } catch (e) {
+        console.error(e); npDirty = true; npStatus('⚠️ Erro ao salvar');
+      }
+    }
+
+    function renderNpLista() {
+      const list = document.getElementById('notepad-list');
+      if (!npProjetos.length) { list.innerHTML = '<p class="empty-text" style="padding:20px">Sem projetos.</p>'; return; }
+      list.innerHTML = npProjetos.map(p => {
+        const st = STATUS_CONFIG[p.status] || STATUS_CONFIG['plano'];
+        const prev = (p[npCampo] || '').split('\n')[0] || '— vazio —';
+        return `<button class="np-item ${p.id === npAtual ? 'active' : ''}" onclick="window._npSelecionar('${p.id}')">
+          <span class="np-item-name"><span class="np-dot" style="background:${st.color}"></span>${esc(p.nome)}</span>
+          <span class="np-item-prev">${esc(prev)}</span>
+        </button>`;
+      }).join('');
+    }
+
+    function npCarregar() {
+      const p = npProjetos.find(x => x.id === npAtual);
+      document.getElementById('notepad-title').textContent = p ? p.nome : '—';
+      npTexto().value = p ? (p[npCampo] || '') : '';
+      npTexto().placeholder = npCampo === 'proxDia' ? 'O que fazer no próximo dia...' : 'Notas do projeto...';
+      document.querySelectorAll('.np-tab').forEach(t => t.classList.toggle('active', t.dataset.field === npCampo));
+      renderNpLista();
+      npStatus('');
+    }
+
+    window._npSelecionar = async (id) => {
+      await npSalvar();
+      npAtual = id;
+      npCarregar();
+      npTexto().focus();
+    };
+
+    window._openNotepad = async (id, campo) => {
+      const snap = await getDocs(query(collection(db, `users/${currentUser.uid}/projetos`), orderBy('criadoEm', 'desc')));
+      npProjetos = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      npCampo = campo || 'proxDia';
+      npAtual = (id && npProjetos.some(p => p.id === id)) ? id : (npProjetos[0] ? npProjetos[0].id : null);
+      npDirty = false;
+      document.getElementById('notepad-overlay').classList.remove('hidden');
+      npCarregar();
+      npTexto().focus();
+    };
+
+    async function fecharNotepad() {
+      await npSalvar();
+      document.getElementById('notepad-overlay').classList.add('hidden');
+      if (currentSection === 'negocios') loadNegocios();
+    }
+
+    npTexto().addEventListener('input', () => {
+      npDirty = true; npStatus('Editando…');
+      clearTimeout(npTimer);
+      npTimer = setTimeout(npSalvar, 800);
+    });
+    document.querySelectorAll('.np-tab').forEach(t => t.addEventListener('click', async () => {
+      await npSalvar();
+      npCampo = t.dataset.field;
+      npCarregar();
+      npTexto().focus();
+    }));
+    document.getElementById('notepad-close').addEventListener('click', fecharNotepad);
+    document.getElementById('btn-notepad').addEventListener('click', () => window._openNotepad());
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !document.getElementById('notepad-overlay').classList.contains('hidden')) fecharNotepad();
+    });
+    window.addEventListener('beforeunload', e => { if (npDirty) { e.preventDefault(); e.returnValue = ''; } });
+
 
     window._deleteProject = async (id) => {
       if (!confirm('Deletar esse projeto?')) return;
@@ -888,6 +1123,590 @@
       await deleteDoc(doc(db, `users/${currentUser.uid}/conexoes`, id));
       loadConexoes();
     };
+
+    // ─── CANAIS DARK ─────────────────────────────────────
+    const PLATAFORMAS = {
+      tiktok:    { label: 'TikTok',     emoji: '🎵' },
+      shorts:    { label: 'YT Shorts',  emoji: '🩳' },
+      youtube:   { label: 'YouTube',    emoji: '▶️' },
+      instagram: { label: 'Instagram',  emoji: '📸' },
+      kwai:      { label: 'Kwai',       emoji: '🟠' }
+    };
+    const FORMATOS = {
+      curto:     { label: 'Curtos',     emoji: '🎬' },
+      longo:     { label: 'Longos',     emoji: '🎞️' },
+      carrossel: { label: 'Carrosséis', emoji: '🖼️' }
+    };
+    const DIAS_ABREV = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+    let canaisCache = [];
+
+    async function listarProjetos() {
+      const snap = await getDocs(query(collection(db, `users/${currentUser.uid}/projetos`), orderBy('criadoEm', 'desc')));
+      return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    }
+
+    // semana de segunda a domingo (datas locais)
+    function semanaDatas() {
+      const h = new Date();
+      const dow = (h.getDay() + 6) % 7;
+      return Array.from({ length: 7 }, (_, i) => localDate(new Date(h.getFullYear(), h.getMonth(), h.getDate() - dow + i)));
+    }
+    const metaDia = c => Object.values(c.formatos || {}).reduce((a, n) => a + (Number(n) || 0), 0);
+    const diasPost = c => Number(c.diasSemana) || 7;
+    const metaSemana = c => metaDia(c) * diasPost(c);
+    const editadosDia = (c, d) => Number((c.edicoes || {})[d]) || 0;
+
+    async function loadCanais() {
+      const grid = document.getElementById('canais-grid');
+      grid.innerHTML = '<p class="loading-text">Carregando canais...</p>';
+      const snap = await getDocs(query(collection(db, `users/${currentUser.uid}/canais`), orderBy('criadoEm', 'desc')));
+      canaisCache = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      renderCanais();
+    }
+
+    function renderCanais() {
+      const grid = document.getElementById('canais-grid');
+      const resumo = document.getElementById('canais-resumo');
+      if (!canaisCache.length) {
+        resumo.innerHTML = '';
+        grid.innerHTML = '<p class="empty-text">Nenhum canal dark ainda. Cadastra o primeiro! 🎬</p>';
+        return;
+      }
+      const datas = semanaDatas();
+      const hoje = localDate();
+      let tMeta = 0, tEdit = 0, tPosts = 0;
+      canaisCache.forEach(c => {
+        const m = metaSemana(c);
+        tMeta += m;
+        tEdit += datas.reduce((a, d) => a + editadosDia(c, d), 0);
+        tPosts += m * (c.plataformas || []).length;
+      });
+      resumo.innerHTML = `
+        <div class="fin-card"><span class="fin-label">Canais</span><span class="fin-valor">${canaisCache.length}</span></div>
+        <div class="fin-card"><span class="fin-label">Editar na semana</span><span class="fin-valor">${tMeta}</span></div>
+        <div class="fin-card fin-ok"><span class="fin-label">Já editados</span><span class="fin-valor">${tEdit}</span></div>
+        <div class="fin-card fin-pendente"><span class="fin-label">Faltam</span><span class="fin-valor">${Math.max(0, tMeta - tEdit)}</span></div>
+        <div class="fin-card"><span class="fin-label">Postagens previstas</span><span class="fin-valor">${tPosts}</span></div>`;
+
+      grid.innerHTML = canaisCache.map(c => {
+        const mDia = metaDia(c), mSem = metaSemana(c);
+        const edit = datas.reduce((a, d) => a + editadosDia(c, d), 0);
+        const falta = Math.max(0, mSem - edit);
+        const pct = mSem ? Math.min(100, edit / mSem * 100) : 0;
+        const plats = c.plataformas || [];
+        const restantes = datas.filter(d => d >= hoje).length;
+        const ritmo = falta > 0 && restantes > 0 ? Math.ceil(falta / restantes) : 0;
+        const nHoje = editadosDia(c, hoje);
+        return `
+        <div class="canal-card">
+          <div class="canal-head">
+            <div>
+              <div class="canal-nome">${esc(c.nome)}</div>
+              ${c.nicho ? `<div class="canal-nicho">${esc(c.nicho)}</div>` : ''}
+            </div>
+            <div>
+              <button class="icon-btn" onclick="window._editCanal('${c.id}')">✏️</button>
+              <button class="icon-btn" onclick="window._deleteCanal('${c.id}')">🗑️</button>
+            </div>
+          </div>
+          <div class="chips">
+            ${c.projetoNome ? `<span class="chip proj">🔗 ${esc(c.projetoNome)}</span>` : ''}
+            ${plats.map(k => `<span class="chip">${PLATAFORMAS[k] ? PLATAFORMAS[k].emoji + ' ' + PLATAFORMAS[k].label : esc(k)}</span>`).join('')}
+          </div>
+          <div class="chips">
+            ${Object.entries(c.formatos || {}).map(([k, n]) => `<span class="chip fmt">${FORMATOS[k] ? FORMATOS[k].emoji : ''} ${n} ${FORMATOS[k] ? FORMATOS[k].label.toLowerCase() : esc(k)}/dia</span>`).join('')}
+            <span class="chip fmt">📅 ${diasPost(c)} dia(s)/semana</span>
+          </div>
+
+          <div class="canal-semana">
+            <div class="canal-semana-top">
+              <span>Semana: <strong>${edit}</strong> / ${mSem} editados</span>
+              <span>${falta > 0 ? `faltam ${falta}` : '✅ semana batida'}</span>
+            </div>
+            <div class="bar ${falta === 0 && mSem > 0 ? 'done' : ''}"><div style="width:${pct}%"></div></div>
+            <div class="canal-ritmo">${mSem} edições × ${plats.length} plataforma(s) = ${mSem * plats.length} postagens/semana${ritmo ? ` · ritmo: ${ritmo}/dia até domingo` : ''}</div>
+          </div>
+
+          <div class="canal-hoje">
+            <span class="canal-hoje-label">Editados hoje<br><small>meta: ${mDia}/dia</small></span>
+            <div class="stepper">
+              <button class="step-btn" onclick="window._canalDia('${c.id}',-1)">−</button>
+              <span class="step-val">${nHoje}</span>
+              <button class="step-btn" onclick="window._canalDia('${c.id}',1)">+</button>
+            </div>
+          </div>
+
+          <div class="week-strip">
+            ${datas.map((d, i) => {
+              const n = editadosDia(c, d);
+              const cls = [d === hoje ? 'today' : '', mDia > 0 && n >= mDia ? 'done' : (n > 0 ? 'part' : '')].join(' ');
+              return `<div class="day-cell ${cls}" title="${fmtData(d)}" onclick="window._editDia('${c.id}','${d}')"><small>${DIAS_ABREV[i]}</small><b>${n}</b></div>`;
+            }).join('')}
+          </div>
+          ${c.notas ? `<div class="canal-notas">${esc(c.notas)}</div>` : ''}
+        </div>`;
+      }).join('');
+    }
+
+    window._canalDia = async (id, delta) => {
+      const c = canaisCache.find(x => x.id === id); if (!c) return;
+      const hoje = localDate();
+      const novo = Math.max(0, editadosDia(c, hoje) + delta);
+      c.edicoes = { ...(c.edicoes || {}), [hoje]: novo };
+      renderCanais();
+      try { await updateDoc(doc(db, `users/${currentUser.uid}/canais`, id), { [`edicoes.${hoje}`]: novo }); }
+      catch (e) { console.error(e); alert('Erro ao salvar. Tenta de novo.'); loadCanais(); }
+    };
+
+    window._editDia = (id, data) => {
+      const c = canaisCache.find(x => x.id === id); if (!c) return;
+      openModal(`Editados em ${fmtData(data)}`, `
+        <div class="form-group">
+          <label>Quantos vídeos você editou nesse dia?</label>
+          <input id="f-qtd-dia" class="form-input" type="number" min="0" value="${editadosDia(c, data)}" />
+        </div>`, async () => {
+        const n = Math.max(0, parseInt(document.getElementById('f-qtd-dia').value, 10) || 0);
+        c.edicoes = { ...(c.edicoes || {}), [data]: n };
+        await updateDoc(doc(db, `users/${currentUser.uid}/canais`, id), { [`edicoes.${data}`]: n });
+        closeModal(); renderCanais();
+      });
+    };
+
+    function canalFormHTML(c = {}, projetos = []) {
+      const plats = c.plataformas || ['tiktok', 'shorts', 'instagram'];
+      const fmts = c.formatos || { curto: 1 };
+      return `
+        <div class="form-group">
+          <label>Nome do canal *</label>
+          <input id="f-nome" class="form-input" value="${esc(c.nome)}" placeholder="Ex: Mistérios Sombrios" />
+        </div>
+        <div class="form-group">
+          <label>Nicho</label>
+          <input id="f-nicho" class="form-input" value="${esc(c.nicho)}" placeholder="Ex: terror, curiosidades, finanças..." />
+        </div>
+        <div class="form-group">
+          <label>🔗 Vincular a um projeto / ideia</label>
+          <select id="f-projeto" class="form-select">
+            <option value="">— Nenhum —</option>
+            ${projetos.map(p => `<option value="${p.id}" ${c.projetoId === p.id ? 'selected' : ''}>${esc(p.nome)}${p.tipo === 'Ideia' ? ' 💡' : ''}</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Onde republica os vídeos</label>
+          <div class="chk-grid">
+            ${Object.entries(PLATAFORMAS).map(([k, v]) => `<label class="chk"><input type="checkbox" class="f-plat" value="${k}" ${plats.includes(k) ? 'checked' : ''}> ${v.emoji} ${v.label}</label>`).join('')}
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Modelos de vídeo e quantidade por dia</label>
+          ${Object.entries(FORMATOS).map(([k, v]) => `
+            <div class="fmt-row">
+              <label class="chk"><input type="checkbox" class="f-fmt" value="${k}" ${fmts[k] ? 'checked' : ''}> ${v.emoji} ${v.label}</label>
+              <input type="number" min="1" class="form-input f-fmt-qtd" data-fmt="${k}" value="${fmts[k] || 1}" />
+              <span class="fmt-un">/dia</span>
+            </div>`).join('')}
+        </div>
+        <div class="form-group">
+          <label>Dias de postagem por semana</label>
+          <input id="f-dias" class="form-input" type="number" min="1" max="7" value="${c.diasSemana || 7}" />
+        </div>
+        <div class="form-group">
+          <label>Notas</label>
+          <textarea id="f-notas" class="form-textarea" rows="2" placeholder="Estilo, referências, voz, ferramentas...">${esc(c.notas)}</textarea>
+        </div>`;
+    }
+
+    function lerCanalForm() {
+      const plataformas = [...document.querySelectorAll('.f-plat:checked')].map(i => i.value);
+      const formatos = {};
+      document.querySelectorAll('.f-fmt:checked').forEach(i => {
+        const q = parseInt(document.querySelector(`.f-fmt-qtd[data-fmt="${i.value}"]`).value, 10);
+        formatos[i.value] = q > 0 ? q : 1;
+      });
+      const sel = document.getElementById('f-projeto');
+      const projetoId = sel.value;
+      return {
+        nome: document.getElementById('f-nome').value.trim(),
+        nicho: document.getElementById('f-nicho').value.trim(),
+        projetoId,
+        projetoNome: projetoId ? sel.options[sel.selectedIndex].text.replace(' 💡', '') : '',
+        plataformas, formatos,
+        diasSemana: Math.min(7, Math.max(1, parseInt(document.getElementById('f-dias').value, 10) || 7)),
+        notas: document.getElementById('f-notas').value.trim()
+      };
+    }
+
+    function validarCanal(d) {
+      if (!d.nome) { alert('Coloca o nome do canal!'); return false; }
+      if (!d.plataformas.length) { alert('Escolhe pelo menos uma plataforma!'); return false; }
+      if (!Object.keys(d.formatos).length) { alert('Escolhe pelo menos um modelo de vídeo!'); return false; }
+      return true;
+    }
+
+    document.getElementById('btn-add-canal').addEventListener('click', async () => {
+      const projetos = await listarProjetos();
+      openModal('Novo Canal Dark 🎬', canalFormHTML({}, projetos), async () => {
+        const dados = lerCanalForm();
+        if (!validarCanal(dados)) return;
+        await addDoc(collection(db, `users/${currentUser.uid}/canais`), { ...dados, edicoes: {}, criadoEm: serverTimestamp() });
+        closeModal(); loadCanais();
+      });
+    });
+
+    window._editCanal = async (id) => {
+      const c = canaisCache.find(x => x.id === id); if (!c) return;
+      const projetos = await listarProjetos();
+      openModal('Editar Canal ✏️', canalFormHTML(c, projetos), async () => {
+        const dados = lerCanalForm();
+        if (!validarCanal(dados)) return;
+        await updateDoc(doc(db, `users/${currentUser.uid}/canais`, id), dados);
+        closeModal(); loadCanais();
+      });
+    };
+
+    window._deleteCanal = async (id) => {
+      if (!confirm('Remover esse canal e todo o histórico de edições?')) return;
+      await deleteDoc(doc(db, `users/${currentUser.uid}/canais`, id));
+      loadCanais();
+    };
+
+    // ─── RENDAS ──────────────────────────────────────────
+    const RENDA_CFG_PADRAO = {
+      bolsas: [
+        { id: 'imposto', emoji: '🧾', nome: 'Imposto (Patrimônio)',     pct: 10, grupo: '', reinv: false },
+        { id: 'clt',     emoji: '🚪', nome: 'Bolsa Saída da CLT',       pct: 40, grupo: '', reinv: false },
+        { id: 'dia',     emoji: '🛍️', nome: 'Dia a dia',                pct: 10, grupo: 'Meu dinheiro', reinv: false },
+        { id: 'viagem',  emoji: '✈️', nome: 'Bolsa Viagem',             pct: 10, grupo: 'Meu dinheiro', reinv: false },
+        { id: 'invest',  emoji: '🖥️', nome: 'Bolsa Investimento',       pct: 10, grupo: 'Meu dinheiro', reinv: false },
+        { id: 'reinv',   emoji: '♻️', nome: 'Reinvestimento no projeto', pct: 20, grupo: '', reinv: true }
+      ],
+      cltSaida: '', cltMeses: 12, metaCaixa: 0, caixaFechada: false
+    };
+    const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+    const mesLabel = m => { const [y, mm] = (m || '').split('-'); return `${MESES[(+mm || 1) - 1]}/${y}`; };
+    const round2 = v => Math.round((Number(v) || 0) * 100) / 100;
+
+    let rendaCfg = null, rendasCache = [], rendaModo = 'mes', rendaMes = localDate().slice(0, 7), rendaPreviewBolsas = [];
+
+    async function getRendaCfg() {
+      const s = await getDoc(doc(db, `users/${currentUser.uid}/config`, 'rendas'));
+      const d = s.exists() ? s.data() : {};
+      const base = JSON.parse(JSON.stringify(RENDA_CFG_PADRAO));
+      return { ...base, ...d, bolsas: (d.bolsas && d.bolsas.length) ? d.bolsas : base.bolsas };
+    }
+
+    async function loadRendas() {
+      document.getElementById('renda-dash').innerHTML = '<p class="loading-text">Carregando...</p>';
+      rendaCfg = await getRendaCfg();
+      const snap = await getDocs(query(collection(db, `users/${currentUser.uid}/rendas`), orderBy('mes', 'desc')));
+      rendasCache = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      renderRendas();
+    }
+
+    function somaPorBolsa(entries) {
+      const m = {};
+      entries.forEach(e => (e.divisao || []).forEach(b => {
+        m[b.id] = m[b.id] || { id: b.id, nome: b.nome, emoji: b.emoji, grupo: b.grupo || '', reinv: !!b.reinv, total: 0 };
+        m[b.id].total += Number(b.valor) || 0;
+      }));
+      return m;
+    }
+
+    function addMeses(dataStr, n) {
+      const [y, m, d] = dataStr.split('-').map(Number);
+      return new Date(y, m - 1 + n, d);
+    }
+
+    function cltExtraHTML(acumVal) {
+      const cfg = rendaCfg;
+      let h = '';
+      if (cfg.metaCaixa > 0) {
+        const p = Math.min(100, acumVal / cfg.metaCaixa * 100);
+        h += `<div class="bar"><div style="width:${p}%"></div></div>
+              <div class="bolsa-sub">${p.toFixed(0)}% da meta de ${fmtBRL(cfg.metaCaixa)}</div>`;
+      }
+      if (cfg.caixaFechada) {
+        h += '<div class="bolsa-sub ok">✅ Caixinha fechada — valor movido pro Patrimônio</div>';
+      } else if (cfg.cltSaida) {
+        const fim = addMeses(cfg.cltSaida, cfg.cltMeses || 12);
+        const h0 = new Date(); h0.setHours(0, 0, 0, 0);
+        const dias = Math.ceil((fim - h0) / 86400000);
+        h += `<div class="bolsa-sub">Saiu da CLT em ${fmtData(cfg.cltSaida)} · reserva de ${cfg.cltMeses || 12} meses</div>`;
+        if (dias > 0) {
+          h += `<div class="bolsa-sub">Caixinha fecha em ${fim.toLocaleDateString('pt-BR')} (${dias > 60 ? '~' + Math.round(dias / 30) + ' meses' : dias + ' dias'})</div>`;
+        } else {
+          h += '<div class="bolsa-sub ok">Os 12 meses passaram!</div><button class="btn-mini ok" onclick="window._fecharCaixa()">Fechar caixinha → Patrimônio</button>';
+        }
+      } else {
+        h += '<div class="bolsa-sub">Ainda na CLT · define a data de saída em ⚙️ Divisão</div>';
+      }
+      return h;
+    }
+
+    function reinvPorProjetoHTML(entries) {
+      const m = {};
+      entries.forEach(e => {
+        const v = (e.divisao || []).filter(b => b.reinv).reduce((a, b) => a + (Number(b.valor) || 0), 0);
+        if (!v) return;
+        const k = e.projetoNome || 'Sem projeto';
+        m[k] = (m[k] || 0) + v;
+      });
+      const rows = Object.entries(m).sort((a, b) => b[1] - a[1]);
+      if (!rows.length) return '<div class="bolsa-sub">Reinveste em tráfego pago, ferramentas, etc. no próprio projeto.</div>';
+      return `<div>${rows.map(([n, v]) => `<div class="sub-row"><span>🔗</span><span>${esc(n)}</span><span class="mono">${fmtBRL(v)}</span></div>`).join('')}</div>`;
+    }
+
+    function renderRendas() {
+      const cfg = rendaCfg;
+      document.getElementById('renda-periodo').innerHTML = `
+        <div class="renda-tabs">
+          <button class="meta-tab ${rendaModo === 'mes' ? 'active' : ''}" onclick="window._rendaModo('mes')">📆 Mês</button>
+          <button class="meta-tab ${rendaModo === 'all' ? 'active' : ''}" onclick="window._rendaModo('all')">♾️ Acumulado</button>
+          ${rendaModo === 'mes' ? `<input type="month" class="form-input renda-month" value="${rendaMes}" onchange="window._rendaMes(this.value)" />` : ''}
+        </div>`;
+
+      const doPeriodo = rendaModo === 'all' ? rendasCache : rendasCache.filter(e => e.mes === rendaMes);
+      const bruto = doPeriodo.reduce((a, e) => a + (Number(e.bruto) || 0), 0);
+      const tot = somaPorBolsa(doPeriodo), acum = somaPorBolsa(rendasCache);
+      const val = (m, id) => (m[id] ? m[id].total : 0);
+      const patri = val(acum, 'imposto') + (cfg.caixaFechada ? val(acum, 'clt') : 0);
+
+      // bolsas atuais + bolsas antigas que ainda aparecem no histórico
+      const ids = new Set(cfg.bolsas.map(b => b.id));
+      const legado = Object.values(acum).filter(b => !ids.has(b.id))
+        .map(b => ({ id: b.id, emoji: b.emoji, nome: b.nome + ' (antiga)', pct: null, grupo: b.grupo, reinv: b.reinv }));
+      const bolsas = [...cfg.bolsas, ...legado];
+
+      const blocos = [], idx = {};
+      bolsas.forEach(b => {
+        if (b.grupo) {
+          if (idx[b.grupo] === undefined) { idx[b.grupo] = blocos.length; blocos.push({ grupo: b.grupo, itens: [] }); }
+          blocos[idx[b.grupo]].itens.push(b);
+        } else blocos.push({ itens: [b] });
+      });
+
+      const cards = blocos.map(bl => {
+        if (bl.grupo) {
+          const sub = bl.itens.reduce((a, b) => a + val(tot, b.id), 0);
+          const subAc = bl.itens.reduce((a, b) => a + val(acum, b.id), 0);
+          const pctSoma = bl.itens.reduce((a, b) => a + (Number(b.pct) || 0), 0);
+          return `
+          <div class="bolsa-card grupo">
+            <div class="bolsa-head"><span class="bolsa-emoji">💸</span><span class="bolsa-nome">${esc(bl.grupo)}</span><span class="bolsa-pct">${pctSoma}%</span></div>
+            <div class="bolsa-valor">${fmtBRL(sub)}</div>
+            <div>${bl.itens.map(b => `<div class="sub-row"><span>${esc(b.emoji)}</span><span>${esc(b.nome)} <small class="bolsa-sub">${b.pct == null ? '' : b.pct + '%'}</small></span><span class="mono">${fmtBRL(val(tot, b.id))}</span></div>`).join('')}</div>
+            ${rendaModo === 'mes' ? `<div class="bolsa-sub">Acumulado: ${fmtBRL(subAc)}</div>` : ''}
+          </div>`;
+        }
+        const b = bl.itens[0];
+        const cls = b.id === 'imposto' ? 'patri' : b.id === 'clt' ? 'clt' : b.reinv ? 'reinv' : '';
+        let extra = '';
+        if (b.id === 'imposto') extra = '<div class="bolsa-sub">Rendendo na conta. Não toca em um real. 🔒</div>';
+        else if (b.id === 'clt') extra = cltExtraHTML(val(acum, 'clt'));
+        else if (b.reinv) extra = reinvPorProjetoHTML(doPeriodo);
+        return `
+          <div class="bolsa-card ${cls}">
+            <div class="bolsa-head"><span class="bolsa-emoji">${esc(b.emoji)}</span><span class="bolsa-nome">${esc(b.nome)}</span>${b.pct == null ? '' : `<span class="bolsa-pct">${b.pct}%</span>`}</div>
+            <div class="bolsa-valor">${fmtBRL(val(tot, b.id))}</div>
+            ${rendaModo === 'mes' ? `<div class="bolsa-sub">Acumulado: ${fmtBRL(val(acum, b.id))}</div>` : ''}
+            ${extra}
+          </div>`;
+      }).join('');
+
+      // por projeto
+      const porProj = {};
+      doPeriodo.forEach(e => {
+        const k = e.projetoId || '_';
+        porProj[k] = porProj[k] || { nome: e.projetoNome || 'Sem projeto', bruto: 0, reinv: 0 };
+        porProj[k].bruto += Number(e.bruto) || 0;
+        porProj[k].reinv += (e.divisao || []).filter(b => b.reinv).reduce((a, b) => a + (Number(b.valor) || 0), 0);
+      });
+      const projRows = Object.values(porProj).sort((a, b) => b.bruto - a.bruto);
+
+      const hist = [...doPeriodo].sort((a, b) => (b.mes || '').localeCompare(a.mes || ''));
+
+      document.getElementById('renda-dash').innerHTML = `
+        <div class="renda-kpis">
+          <div class="fin-card"><span class="fin-label">Bruto ${rendaModo === 'mes' ? mesLabel(rendaMes) : '(acumulado)'}</span><span class="fin-valor">${fmtBRL(bruto)}</span></div>
+          <div class="fin-card"><span class="fin-label">Declarações</span><span class="fin-valor">${doPeriodo.length}</span></div>
+          <div class="fin-card fin-patri"><span class="fin-label">🏦 Patrimônio acumulado</span><span class="fin-valor">${fmtBRL(patri)}</span></div>
+        </div>
+        <div class="sec-title">Divisão</div>
+        <div class="bolsas-grid">${cards}</div>
+        <div class="sec-title">Por projeto</div>
+        <div class="renda-lista">
+          ${projRows.length ? projRows.map(r => `
+            <div class="renda-item">
+              <div class="renda-item-info"><span class="conta-nome">${esc(r.nome)}</span><span class="conta-detalhes">♻️ reinvestir: ${fmtBRL(r.reinv)}</span></div>
+              <span class="conta-valor">${fmtBRL(r.bruto)}</span>
+            </div>`).join('') : '<p class="empty-text">Nenhuma renda declarada nesse período.</p>'}
+        </div>
+        <div class="sec-title">Histórico</div>
+        <div class="renda-lista">
+          ${hist.map(e => `
+            <div class="renda-item">
+              <div class="renda-item-info">
+                <span class="conta-nome">${esc(e.projetoNome || 'Sem projeto')}</span>
+                <span class="conta-detalhes">${mesLabel(e.mes)}${e.nota ? ' • ' + esc(e.nota) : ''}</span>
+                <div class="chips">${(e.divisao || []).map(b => `<span class="chip">${esc(b.emoji)} ${fmtBRL(b.valor)}</span>`).join('')}</div>
+              </div>
+              <span class="conta-valor">${fmtBRL(e.bruto)}</span>
+              <div class="conta-actions">
+                <button class="icon-btn" onclick="window._editRenda('${e.id}')">✏️</button>
+                <button class="icon-btn" onclick="window._deleteRenda('${e.id}')">🗑️</button>
+              </div>
+            </div>`).join('')}
+        </div>`;
+    }
+
+    window._rendaModo = m => { rendaModo = m; renderRendas(); };
+    window._rendaMes = v => { if (v) { rendaMes = v; renderRendas(); } };
+
+    window._fecharCaixa = async () => {
+      if (!confirm('Fechar a caixinha da CLT e mover tudo pro Patrimônio?')) return;
+      rendaCfg = { ...rendaCfg, caixaFechada: true };
+      await setDoc(doc(db, `users/${currentUser.uid}/config`, 'rendas'), rendaCfg);
+      renderRendas();
+    };
+
+    // ── declarar / editar renda ──
+    window._rendaPreview = () => {
+      const box = document.getElementById('renda-preview'); if (!box) return;
+      const bruto = parseFloat(document.getElementById('f-bruto').value) || 0;
+      const soma = rendaPreviewBolsas.reduce((a, b) => a + (Number(b.pct) || 0), 0);
+      box.innerHTML = `<div class="sec-title">Divisão automática</div>` +
+        rendaPreviewBolsas.map(b => `<div class="sub-row"><span>${esc(b.emoji)}</span><span>${esc(b.nome)} <small class="bolsa-sub">${b.pct}%</small></span><span class="mono">${fmtBRL(bruto * (Number(b.pct) || 0) / 100)}</span></div>`).join('') +
+        (Math.abs(soma - 100) > 0.01 ? `<div class="bolsa-sub" style="color:var(--yellow)">⚠️ Os percentuais somam ${soma}%</div>` : '');
+    };
+
+    async function abrirFormRenda(entry) {
+      const projetos = await listarProjetos();
+      rendaPreviewBolsas = entry ? (entry.divisao || []).map(b => ({ ...b })) : rendaCfg.bolsas.map(b => ({ ...b }));
+      const mes = entry ? entry.mes : (rendaModo === 'mes' ? rendaMes : localDate().slice(0, 7));
+      openModal(entry ? 'Editar renda ✏️' : 'Declarar renda 💵', `
+        <div class="form-group">
+          <label>Mês *</label>
+          <input id="f-mes" class="form-input" type="month" value="${mes}" />
+        </div>
+        <div class="form-group">
+          <label>🔗 Projeto que gerou a renda</label>
+          <select id="f-projeto" class="form-select">
+            <option value="">— Sem projeto —</option>
+            ${projetos.map(p => `<option value="${p.id}" ${entry && entry.projetoId === p.id ? 'selected' : ''}>${esc(p.nome)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group highlight-input">
+          <label>Valor bruto (R$) *</label>
+          <input id="f-bruto" class="form-input" type="number" step="0.01" min="0" value="${entry ? entry.bruto : ''}" placeholder="200000.00" oninput="window._rendaPreview()" />
+        </div>
+        <div class="form-group">
+          <label>Nota</label>
+          <input id="f-nota" class="form-input" value="${esc(entry && entry.nota)}" placeholder="Opcional" />
+        </div>
+        <div id="renda-preview"></div>`, async () => {
+        const mesV = document.getElementById('f-mes').value;
+        const brutoV = parseFloat(document.getElementById('f-bruto').value);
+        if (!mesV || !(brutoV > 0)) { alert('Mês e valor bruto são obrigatórios!'); return; }
+        const sel = document.getElementById('f-projeto');
+        const projetoId = sel.value;
+        const dados = {
+          mes: mesV, bruto: round2(brutoV), projetoId,
+          projetoNome: projetoId ? sel.options[sel.selectedIndex].text : '',
+          nota: document.getElementById('f-nota').value.trim(),
+          divisao: rendaPreviewBolsas.map(b => ({
+            id: b.id, emoji: b.emoji, nome: b.nome, pct: Number(b.pct) || 0,
+            grupo: b.grupo || '', reinv: !!b.reinv,
+            valor: round2(brutoV * (Number(b.pct) || 0) / 100)
+          }))
+        };
+        if (entry) await updateDoc(doc(db, `users/${currentUser.uid}/rendas`, entry.id), dados);
+        else await addDoc(collection(db, `users/${currentUser.uid}/rendas`), { ...dados, criadoEm: serverTimestamp() });
+        if (rendaModo === 'mes') rendaMes = mesV;
+        closeModal(); loadRendas();
+      });
+      window._rendaPreview();
+    }
+
+    document.getElementById('btn-add-renda').addEventListener('click', () => abrirFormRenda(null));
+    window._editRenda = id => { const e = rendasCache.find(x => x.id === id); if (e) abrirFormRenda(e); };
+    window._deleteRenda = async id => {
+      if (!confirm('Remover essa renda?')) return;
+      await deleteDoc(doc(db, `users/${currentUser.uid}/rendas`, id));
+      loadRendas();
+    };
+
+    // ── configurar divisão ──
+    function bolsaRowHTML(b) {
+      return `
+        <div class="bolsa-row" data-id="${esc(b.id)}">
+          <input class="form-input br-emoji" value="${esc(b.emoji)}" maxlength="4" />
+          <input class="form-input br-nome" value="${esc(b.nome)}" placeholder="Nome da bolsa" />
+          <div class="br-pct-wrap"><input type="number" class="form-input br-pct" min="0" max="100" step="0.5" value="${Number(b.pct) || 0}" oninput="window._cfgTotal()" /><span>%</span></div>
+          <input class="form-input br-grupo" value="${esc(b.grupo)}" placeholder="Grupo (opcional)" />
+          <label class="chk br-reinv"><input type="checkbox" class="br-reinv-chk" ${b.reinv ? 'checked' : ''}> ♻️ vai pro projeto</label>
+          <button class="icon-btn" onclick="this.closest('.bolsa-row').remove();window._cfgTotal()">🗑️</button>
+        </div>`;
+    }
+    window._cfgTotal = () => {
+      const t = round2([...document.querySelectorAll('#cfg-rows .br-pct')].reduce((a, i) => a + (parseFloat(i.value) || 0), 0));
+      const el = document.getElementById('cfg-total'); if (!el) return;
+      el.textContent = `Total: ${t}%`;
+      el.className = 'cfg-total ' + (t === 100 ? 'ok' : 'bad');
+    };
+    window._cfgAdd = () => {
+      document.getElementById('cfg-rows').insertAdjacentHTML('beforeend',
+        bolsaRowHTML({ id: 'b' + Date.now().toString(36), emoji: '💼', nome: '', pct: 0, grupo: '', reinv: false }));
+      window._cfgTotal();
+    };
+
+    document.getElementById('btn-config-renda').addEventListener('click', () => {
+      const cfg = rendaCfg;
+      openModal('⚙️ Divisão da renda', `
+        <p class="bolsa-sub">Vale pras próximas rendas declaradas. O histórico mantém a divisão da época.</p>
+        <div id="cfg-rows">${cfg.bolsas.map(bolsaRowHTML).join('')}</div>
+        <div class="cfg-footer">
+          <button class="btn-secondary" onclick="window._cfgAdd()">＋ Nova bolsa</button>
+          <span id="cfg-total" class="cfg-total"></span>
+        </div>
+        <div class="form-group">
+          <label>🚪 Data de saída da CLT</label>
+          <input id="cfg-clt" class="form-input" type="date" value="${esc(cfg.cltSaida)}" />
+        </div>
+        <div class="form-group">
+          <label>Meses guardando a caixinha após sair</label>
+          <input id="cfg-meses" class="form-input" type="number" min="1" value="${cfg.cltMeses || 12}" />
+        </div>
+        <div class="form-group">
+          <label>Meta da caixa de saída (R$) — opcional</label>
+          <input id="cfg-meta" class="form-input" type="number" min="0" step="0.01" value="${cfg.metaCaixa || ''}" />
+        </div>
+        <label class="chk"><input type="checkbox" id="cfg-fechada" ${cfg.caixaFechada ? 'checked' : ''}> ✅ Caixinha já fechada (vira Patrimônio)</label>`,
+        async () => {
+          const bolsas = [...document.querySelectorAll('#cfg-rows .bolsa-row')].map(r => ({
+            id: r.dataset.id,
+            emoji: r.querySelector('.br-emoji').value.trim() || '💼',
+            nome: r.querySelector('.br-nome').value.trim(),
+            pct: parseFloat(r.querySelector('.br-pct').value) || 0,
+            grupo: r.querySelector('.br-grupo').value.trim(),
+            reinv: r.querySelector('.br-reinv-chk').checked
+          }));
+          if (!bolsas.length || bolsas.some(b => !b.nome)) { alert('Toda bolsa precisa de nome!'); return; }
+          const total = round2(bolsas.reduce((a, b) => a + b.pct, 0));
+          if (total !== 100 && !confirm(`Os percentuais somam ${total}% (não 100%). Salvar mesmo assim?`)) return;
+          const novo = {
+            ...rendaCfg, bolsas,
+            cltSaida: document.getElementById('cfg-clt').value,
+            cltMeses: parseInt(document.getElementById('cfg-meses').value, 10) || 12,
+            metaCaixa: parseFloat(document.getElementById('cfg-meta').value) || 0,
+            caixaFechada: document.getElementById('cfg-fechada').checked
+          };
+          await setDoc(doc(db, `users/${currentUser.uid}/config`, 'rendas'), novo);
+          rendaCfg = novo; closeModal(); renderRendas();
+        });
+      document.getElementById('modal-box').classList.add('modal-wide');
+      window._cfgTotal();
+    });
+
   </script>
 </body>
 </html>
