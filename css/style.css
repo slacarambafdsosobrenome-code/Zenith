@@ -776,10 +776,14 @@ html, body {
 }
 .chk input { accent-color: var(--accent); }
 .chk-grid .chk { padding: 8px 12px; border: 1px solid var(--border); border-radius: 99px; background: var(--bg3); }
-.fmt-row { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
-.fmt-row .chk { flex: 1; }
-.fmt-row .form-input { width: 80px; }
-.fmt-un { font-size: 12px; color: var(--text3); }
+.fmt-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin-bottom: 10px; }
+.fmt-row .chk { flex: 1 1 130px; }
+.fmt-ctrl { display: flex; align-items: center; gap: 6px; transition: opacity .15s; }
+.fmt-row .form-input { width: 64px; }
+.fmt-row.off .fmt-ctrl, .fmt-row.off .fmt-total { opacity: 0.35; }
+.fmt-un { font-size: 12px; color: var(--text3); white-space: nowrap; }
+.fmt-total { font-family: var(--font-mono); font-size: 12px; color: var(--accent); min-width: 64px; text-align: right; }
+.fmt-geral { font-size: 12px; color: var(--text2); margin-top: 6px; text-align: right; }
 
 /* ─── RENDAS ─── */
 .renda-tabs { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 20px; }

@@ -1151,9 +1151,18 @@
       const dow = (h.getDay() + 6) % 7;
       return Array.from({ length: 7 }, (_, i) => localDate(new Date(h.getFullYear(), h.getMonth(), h.getDate() - dow + i)));
     }
-    const metaDia = c => Object.values(c.formatos || {}).reduce((a, n) => a + (Number(n) || 0), 0);
-    const diasPost = c => Number(c.diasSemana) || 7;
-    const metaSemana = c => metaDia(c) * diasPost(c);
+    // Cada formato tem a própria frequência: { qtd: por dia de postagem, dias: quantos dias na semana }.
+    // Canais antigos (formatos: { curto: 1 } + diasSemana global) continuam funcionando.
+    const clampDias = n => Math.min(7, Math.max(1, parseInt(n, 10) || 7));
+    function formatosCfg(c) {
+      const out = {};
+      Object.entries(c.formatos || {}).forEach(([k, v]) => {
+        if (v && typeof v === 'object') out[k] = { qtd: Math.max(1, parseInt(v.qtd, 10) || 1), dias: clampDias(v.dias) };
+        else out[k] = { qtd: Math.max(1, parseInt(v, 10) || 1), dias: clampDias(c.diasSemana) };
+      });
+      return out;
+    }
+    const metaSemana = c => Object.values(formatosCfg(c)).reduce((a, f) => a + f.qtd * f.dias, 0);
     const editadosDia = (c, d) => Number((c.edicoes || {})[d]) || 0;
 
     async function loadCanais() {
@@ -1189,7 +1198,7 @@
         <div class="fin-card"><span class="fin-label">Postagens previstas</span><span class="fin-valor">${tPosts}</span></div>`;
 
       grid.innerHTML = canaisCache.map(c => {
-        const mDia = metaDia(c), mSem = metaSemana(c);
+        const mSem = metaSemana(c);
         const edit = datas.reduce((a, d) => a + editadosDia(c, d), 0);
         const falta = Math.max(0, mSem - edit);
         const pct = mSem ? Math.min(100, edit / mSem * 100) : 0;
@@ -1214,8 +1223,7 @@
             ${plats.map(k => `<span class="chip">${PLATAFORMAS[k] ? PLATAFORMAS[k].emoji + ' ' + PLATAFORMAS[k].label : esc(k)}</span>`).join('')}
           </div>
           <div class="chips">
-            ${Object.entries(c.formatos || {}).map(([k, n]) => `<span class="chip fmt">${FORMATOS[k] ? FORMATOS[k].emoji : ''} ${n} ${FORMATOS[k] ? FORMATOS[k].label.toLowerCase() : esc(k)}/dia</span>`).join('')}
-            <span class="chip fmt">📅 ${diasPost(c)} dia(s)/semana</span>
+            ${Object.entries(formatosCfg(c)).map(([k, f]) => `<span class="chip fmt" title="${f.qtd} por dia em ${f.dias} dia(s) da semana">${FORMATOS[k] ? FORMATOS[k].emoji + ' ' + FORMATOS[k].label : esc(k)}: ${f.qtd}/dia × ${f.dias} dia(s) = ${f.qtd * f.dias}/sem</span>`).join('')}
           </div>
 
           <div class="canal-semana">
@@ -1228,7 +1236,7 @@
           </div>
 
           <div class="canal-hoje">
-            <span class="canal-hoje-label">Editados hoje<br><small>meta: ${mDia}/dia</small></span>
+            <span class="canal-hoje-label">Editados hoje<br><small>meta da semana: ${mSem}</small></span>
             <div class="stepper">
               <button class="step-btn" onclick="window._canalDia('${c.id}',-1)">−</button>
               <span class="step-val">${nHoje}</span>
@@ -1239,7 +1247,7 @@
           <div class="week-strip">
             ${datas.map((d, i) => {
               const n = editadosDia(c, d);
-              const cls = [d === hoje ? 'today' : '', mDia > 0 && n >= mDia ? 'done' : (n > 0 ? 'part' : '')].join(' ');
+              const cls = [d === hoje ? 'today' : '', n > 0 ? 'done' : ''].join(' ');
               return `<div class="day-cell ${cls}" title="${fmtData(d)}" onclick="window._editDia('${c.id}','${d}')"><small>${DIAS_ABREV[i]}</small><b>${n}</b></div>`;
             }).join('')}
           </div>
@@ -1274,7 +1282,7 @@
 
     function canalFormHTML(c = {}, projetos = []) {
       const plats = c.plataformas || ['tiktok', 'shorts', 'instagram'];
-      const fmts = c.formatos || { curto: 1 };
+      const fmts = Object.keys(c).length ? formatosCfg(c) : { curto: { qtd: 1, dias: 7 } };
       return `
         <div class="form-group">
           <label>Nome do canal *</label>
@@ -1298,17 +1306,22 @@
           </div>
         </div>
         <div class="form-group">
-          <label>Modelos de vídeo e quantidade por dia</label>
-          ${Object.entries(FORMATOS).map(([k, v]) => `
-            <div class="fmt-row">
+          <label>Modelos de vídeo — quantidade e frequência na semana</label>
+          ${Object.entries(FORMATOS).map(([k, v]) => {
+            const f = fmts[k] || { qtd: 1, dias: 7 };
+            return `
+            <div class="fmt-row ${fmts[k] ? '' : 'off'}">
               <label class="chk"><input type="checkbox" class="f-fmt" value="${k}" ${fmts[k] ? 'checked' : ''}> ${v.emoji} ${v.label}</label>
-              <input type="number" min="1" class="form-input f-fmt-qtd" data-fmt="${k}" value="${fmts[k] || 1}" />
-              <span class="fmt-un">/dia</span>
-            </div>`).join('')}
-        </div>
-        <div class="form-group">
-          <label>Dias de postagem por semana</label>
-          <input id="f-dias" class="form-input" type="number" min="1" max="7" value="${c.diasSemana || 7}" />
+              <div class="fmt-ctrl">
+                <input type="number" min="1" class="form-input f-fmt-qtd" data-fmt="${k}" value="${f.qtd}" />
+                <span class="fmt-un">/dia em</span>
+                <input type="number" min="1" max="7" class="form-input f-fmt-dias" data-fmt="${k}" value="${f.dias}" />
+                <span class="fmt-un">dia(s)/sem</span>
+              </div>
+              <span class="fmt-total" data-fmt="${k}">${fmts[k] ? '= ' + f.qtd * f.dias + '/sem' : ''}</span>
+            </div>`;
+          }).join('')}
+          <div class="fmt-geral" id="fmt-geral"></div>
         </div>
         <div class="form-group">
           <label>Notas</label>
@@ -1316,12 +1329,30 @@
         </div>`;
     }
 
+    function atualizarTotaisFmt() {
+      let total = 0;
+      document.querySelectorAll('#modal-body .fmt-row').forEach(row => {
+        const on = row.querySelector('.f-fmt').checked;
+        row.classList.toggle('off', !on);
+        const q = Math.max(1, parseInt(row.querySelector('.f-fmt-qtd').value, 10) || 1);
+        const d = clampDias(row.querySelector('.f-fmt-dias').value);
+        row.querySelector('.fmt-total').textContent = on ? `= ${q * d}/sem` : '';
+        if (on) total += q * d;
+      });
+      const g = document.getElementById('fmt-geral');
+      if (g) g.textContent = total ? `Total na semana: ${total} edição(ões)` : '';
+    }
+    ['input', 'change'].forEach(ev => document.getElementById('modal-body').addEventListener(ev, e => {
+      if (e.target.closest && e.target.closest('.fmt-row')) atualizarTotaisFmt();
+    }));
+
     function lerCanalForm() {
       const plataformas = [...document.querySelectorAll('.f-plat:checked')].map(i => i.value);
       const formatos = {};
       document.querySelectorAll('.f-fmt:checked').forEach(i => {
         const q = parseInt(document.querySelector(`.f-fmt-qtd[data-fmt="${i.value}"]`).value, 10);
-        formatos[i.value] = q > 0 ? q : 1;
+        const d = parseInt(document.querySelector(`.f-fmt-dias[data-fmt="${i.value}"]`).value, 10);
+        formatos[i.value] = { qtd: q > 0 ? q : 1, dias: clampDias(d) };
       });
       const sel = document.getElementById('f-projeto');
       const projetoId = sel.value;
@@ -1331,7 +1362,6 @@
         projetoId,
         projetoNome: projetoId ? sel.options[sel.selectedIndex].text.replace(' 💡', '') : '',
         plataformas, formatos,
-        diasSemana: Math.min(7, Math.max(1, parseInt(document.getElementById('f-dias').value, 10) || 7)),
         notas: document.getElementById('f-notas').value.trim()
       };
     }
@@ -1351,6 +1381,7 @@
         await addDoc(collection(db, `users/${currentUser.uid}/canais`), { ...dados, edicoes: {}, criadoEm: serverTimestamp() });
         closeModal(); loadCanais();
       });
+      atualizarTotaisFmt();
     });
 
     window._editCanal = async (id) => {
@@ -1362,6 +1393,7 @@
         await updateDoc(doc(db, `users/${currentUser.uid}/canais`, id), dados);
         closeModal(); loadCanais();
       });
+      atualizarTotaisFmt();
     };
 
     window._deleteCanal = async (id) => {
