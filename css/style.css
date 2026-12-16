@@ -1062,3 +1062,18 @@ html, body {
   .main-content { padding: 16px 12px 80px; }
   .section-header h2 { font-size: 18px; }
 }
+
+/* Canais Dark: estoque e ideias */
+.canal-estoque { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px; border: 1px solid var(--border2); border-radius: var(--radius); background: var(--bg3); }
+.canal-estoque b { font-family: var(--font-mono); font-size: 30px; color: var(--accent); margin-right: 8px; }
+.canal-estoque span { font-size: 12px; color: var(--text2); }
+.estoque-acoes { display: flex; gap: 6px; }
+.estoque-acoes button:disabled { opacity: .4; cursor: not-allowed; }
+.ideias { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border); padding-top: 12px; }
+.ideias-titulo { font-size: 13px; color: var(--text2); }
+.ideia-nova { display: flex; gap: 6px; }
+.ideia-nova input { flex: 1; min-width: 0; }
+.ideia-lista { list-style: none; max-height: 220px; overflow-y: auto; }
+.ideia-lista li { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; font-size: 13px; line-height: 1.5; }
+.ideia-lista li span { flex: 1; min-width: 0; cursor: pointer; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ideia-lista li.feita span { text-decoration: line-through; color: var(--text3); }

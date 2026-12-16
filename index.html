@@ -1165,6 +1165,93 @@
     const metaSemana = c => Object.values(formatosCfg(c)).reduce((a, f) => a + f.qtd * f.dias, 0);
     const editadosDia = (c, d) => Number((c.edicoes || {})[d]) || 0;
 
+    // Estoque = tudo que já foi editado (qualquer semana) menos o que foi baixado. Não zera na segunda.
+    const totalEditados = c => Object.values(c.edicoes || {}).reduce((a, n) => a + (Number(n) || 0), 0);
+    const estoque = c => Math.max(0, totalEditados(c) - (Number(c.baixas) || 0));
+    const rascunhos = {}; // texto digitado e ainda não salvo, por canal
+
+    async function salvarCanal(id, campos) {
+      try { await updateDoc(doc(db, `users/${currentUser.uid}/canais`, id), campos); }
+      catch (e) { console.error(e); alert('Erro ao salvar. Tenta de novo.'); loadCanais(); }
+    }
+    async function setEstoque(id, n) {
+      const c = canaisCache.find(x => x.id === id); if (!c) return;
+      c.baixas = totalEditados(c) - Math.max(0, n);
+      renderCanais();
+      await salvarCanal(id, { baixas: c.baixas });
+    }
+    window._postei = id => {
+      const c = canaisCache.find(x => x.id === id);
+      if (c && estoque(c) > 0) setEstoque(id, estoque(c) - 1);
+    };
+    window._devolver = id => {
+      const c = canaisCache.find(x => x.id === id);
+      if (c) setEstoque(id, estoque(c) + 1);
+    };
+    window._ajustarEstoque = id => {
+      const c = canaisCache.find(x => x.id === id); if (!c) return;
+      openModal('Ajustar estoque', `
+        <div class="form-group">
+          <label>Quantos vídeos prontos pra postar você tem agora?</label>
+          <input id="f-estoque" class="form-input" type="number" min="0" value="${estoque(c)}" />
+        </div>`, async () => {
+        const n = parseInt(document.getElementById('f-estoque').value, 10);
+        if (!(n >= 0)) { alert('Coloca um número válido!'); return; }
+        closeModal(); await setEstoque(id, n);
+      });
+    };
+
+    // ─── ideias de vídeo (salvas dentro do próprio canal) ───
+    async function setIdeias(id, ideias) {
+      const c = canaisCache.find(x => x.id === id); if (!c) return;
+      c.ideias = ideias;
+      renderCanais();
+      await salvarCanal(id, { ideias });
+    }
+    const ideiasDe = id => (canaisCache.find(x => x.id === id) || {}).ideias || [];
+    window._rascunho = (id, v) => { rascunhos[id] = v; };
+    window._addIdeia = id => {
+      const texto = (rascunhos[id] || '').trim(); if (!texto) return;
+      delete rascunhos[id];
+      setIdeias(id, [{ id: Date.now().toString(36), texto, feita: false }, ...ideiasDe(id)]);
+      document.getElementById('ideia-' + id).focus();
+    };
+    window._toggleIdeia = (id, iid) => setIdeias(id, ideiasDe(id).map(i => i.id === iid ? { ...i, feita: !i.feita } : i));
+    window._delIdeia = (id, iid) => { if (confirm('Apagar essa ideia?')) setIdeias(id, ideiasDe(id).filter(i => i.id !== iid)); };
+    window._editIdeia = (id, iid) => {
+      const ideia = ideiasDe(id).find(i => i.id === iid); if (!ideia) return;
+      openModal('Editar ideia 💡', `
+        <div class="form-group">
+          <label>Ideia, roteiro, referências...</label>
+          <textarea id="f-ideia" class="form-textarea" rows="8">${esc(ideia.texto)}</textarea>
+        </div>`, async () => {
+        const texto = document.getElementById('f-ideia').value.trim();
+        if (!texto) { alert('A ideia tá vazia!'); return; }
+        closeModal(); await setIdeias(id, ideiasDe(id).map(i => i.id === iid ? { ...i, texto } : i));
+      });
+    };
+    function ideiasHTML(c) {
+      // pendentes primeiro, usadas no fim
+      const lista = [...(c.ideias || [])].sort((a, b) => a.feita - b.feita);
+      return `
+        <div class="ideias">
+          <div class="ideias-titulo">💡 Ideias de vídeo (${lista.filter(i => !i.feita).length})</div>
+          <div class="ideia-nova">
+            <input id="ideia-${c.id}" class="form-input" placeholder="Anota uma ideia e aperta Enter" value="${esc(rascunhos[c.id])}"
+              oninput="window._rascunho('${c.id}',this.value)" onkeydown="if(event.key==='Enter'&&!event.isComposing)window._addIdeia('${c.id}')" />
+            <button class="btn-secondary" onclick="window._addIdeia('${c.id}')">Salvar</button>
+          </div>
+          <ul class="ideia-lista">
+            ${lista.map(i => `
+            <li class="${i.feita ? 'feita' : ''}">
+              <input type="checkbox" title="Já virou vídeo" ${i.feita ? 'checked' : ''} onchange="window._toggleIdeia('${c.id}','${i.id}')" />
+              <span title="Clique para editar" onclick="window._editIdeia('${c.id}','${i.id}')">${esc(i.texto)}</span>
+              <button class="icon-btn" title="Apagar" onclick="window._delIdeia('${c.id}','${i.id}')">✕</button>
+            </li>`).join('')}
+          </ul>
+        </div>`;
+    }
+
     async function loadCanais() {
       const grid = document.getElementById('canais-grid');
       grid.innerHTML = '<p class="loading-text">Carregando canais...</p>';
@@ -1191,9 +1278,10 @@
         tPosts += m * (c.plataformas || []).length;
       });
       resumo.innerHTML = `
+        <div class="fin-card fin-ok"><span class="fin-label">Prontos pra postar</span><span class="fin-valor">${canaisCache.reduce((a, c) => a + estoque(c), 0)}</span></div>
         <div class="fin-card"><span class="fin-label">Canais</span><span class="fin-valor">${canaisCache.length}</span></div>
         <div class="fin-card"><span class="fin-label">Editar na semana</span><span class="fin-valor">${tMeta}</span></div>
-        <div class="fin-card fin-ok"><span class="fin-label">Já editados</span><span class="fin-valor">${tEdit}</span></div>
+        <div class="fin-card fin-ok"><span class="fin-label">Editados na semana</span><span class="fin-valor">${tEdit}</span></div>
         <div class="fin-card fin-pendente"><span class="fin-label">Faltam</span><span class="fin-valor">${Math.max(0, tMeta - tEdit)}</span></div>
         <div class="fin-card"><span class="fin-label">Postagens previstas</span><span class="fin-valor">${tPosts}</span></div>`;
 
@@ -1226,6 +1314,15 @@
             ${Object.entries(formatosCfg(c)).map(([k, f]) => `<span class="chip fmt" title="${f.qtd} por dia em ${f.dias} dia(s) da semana">${FORMATOS[k] ? FORMATOS[k].emoji + ' ' + FORMATOS[k].label : esc(k)}: ${f.qtd}/dia × ${f.dias} dia(s) = ${f.qtd * f.dias}/sem</span>`).join('')}
           </div>
 
+          <div class="canal-estoque">
+            <div><b>${estoque(c)}</b><span>prontos pra postar</span></div>
+            <div class="estoque-acoes">
+              <button class="btn-primary" onclick="window._postei('${c.id}')" ${estoque(c) ? '' : 'disabled'}>Postei 1</button>
+              <button class="btn-secondary" title="Desfazer / devolver 1" onclick="window._devolver('${c.id}')">+1</button>
+              <button class="btn-secondary" onclick="window._ajustarEstoque('${c.id}')">Ajustar</button>
+            </div>
+          </div>
+
           <div class="canal-semana">
             <div class="canal-semana-top">
               <span>Semana: <strong>${edit}</strong> / ${mSem} editados</span>
@@ -1252,6 +1349,7 @@
             }).join('')}
           </div>
           ${c.notas ? `<div class="canal-notas">${esc(c.notas)}</div>` : ''}
+          ${ideiasHTML(c)}
         </div>`;
       }).join('');
     }
